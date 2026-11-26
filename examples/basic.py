@@ -1,4 +1,4 @@
-"""Run after installing the package and setting the five credential variables."""
+"""Run with merchant credentials, TOANCHETPAY_TXID, and TOANCHETPAY_PURCHASE_DATE (DD-MM-YYYY)."""
 import os
 from toanchetpay import ToanchetPayClient, ToanchetPayConfig, ToanchetPayTransaction
 
@@ -9,7 +9,7 @@ def main():
         for key in ("merchant_id", "login_id", "password", "secret_key", "merchant_name")
     })
     client = ToanchetPayClient(config)
-    tx = ToanchetPayTransaction.khqr(
+    tx = ToanchetPayTransaction.khqr_string(
         os.environ["TOANCHETPAY_TXID"], "10.00", "USD",
         os.environ["TOANCHETPAY_PURCHASE_DATE"], "Example order", "INV-001",
     )

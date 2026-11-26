@@ -1,5 +1,32 @@
 from dataclasses import dataclass, field
 from typing import Any
+from .exceptions import HttpException
+
+
+def _api_result(response):
+    result = response.get("result", response)
+    if not isinstance(result, dict):
+        raise HttpException("Expected an object in the ACLEDA API result.")
+    return result
+
+
+def _api_code(result, default=None):
+    code = result.get("code", default)
+    if type(code) not in (int, str):
+        raise HttpException("Expected an integer ACLEDA API code.")
+    try:
+        return int(code)
+    except ValueError as exc:
+        raise HttpException("Expected an integer ACLEDA API code.") from exc
+
+
+def _api_transaction(result):
+    tx = result.get("xTran")
+    if tx is None:
+        return {}
+    if not isinstance(tx, dict):
+        raise HttpException("Expected an object in the ACLEDA transaction response.")
+    return tx
 
 
 @dataclass
@@ -18,8 +45,8 @@ class OpenSessionResponse:
 
     @classmethod
     def from_api_response(cls, response):
-        result = response.get("result") or response
-        tx = result.get("xTran") or {}
+        result = _api_result(response)
+        tx = _api_transaction(result)
         return cls(str(result.get("sessionid") or ""), str(tx.get("paymentTokenid") or ""),
                    float(tx.get("purchaseAmount") or 0), int(tx.get("purchaseDate") or 0),
                    int(tx.get("quantity") or 0), int(tx.get("expiryTime") or 0),
@@ -55,19 +82,20 @@ class TransactionStatusResponse:
 
     @classmethod
     def from_api_response(cls, response):
-        tx = response.get("xTran") or {}
-        return cls(code=int(response.get("code", -1)),
-                   error_details=str(response.get("errorDetails") or ""),
-                   core_ref_num=str(response.get("coreRefNum") or ""),
+        result = _api_result(response)
+        tx = _api_transaction(result)
+        return cls(code=_api_code(result, default=-1),
+                   error_details=str(result.get("errorDetails") or ""),
+                   core_ref_num=str(result.get("coreRefNum") or ""),
                    txid=str(tx.get("txid") or ""), invoice_id=str(tx.get("invoiceid") or ""),
                    payment_token_id=str(tx.get("paymentTokenid") or ""),
                    purchase_amount=float(tx.get("purchaseAmount") or 0),
                    purchase_date=int(tx.get("purchaseDate") or 0),
                    confirm_date=int(tx.get("confirmDate") or 0), quantity=int(tx.get("quantity") or 0),
                    expiry_time=int(tx.get("expiryTime") or 0), purchase_type=int(tx.get("purchaseType") or 0),
-                   save_token=int(tx.get("savetoken") or 0), tx_direction=int(response.get("TxDirection") or 0),
-                   transaction_date=str(response.get("transactionDate") or ""),
-                   masked_card=str(response.get("maskedCard") or ""), raw=response)
+                   save_token=int(tx.get("savetoken") or 0), tx_direction=int(result.get("TxDirection") or 0),
+                   transaction_date=str(result.get("transactionDate") or ""),
+                   masked_card=str(result.get("maskedCard") or ""), raw=response)
 
     def is_success(self) -> bool:
         return self.code == 0

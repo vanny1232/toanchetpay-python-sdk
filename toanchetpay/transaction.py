@@ -30,14 +30,22 @@ class ToanchetPayTransaction:
 
     @classmethod
     def khqr(cls, *args, **kwargs):
+        """Open a bank-hosted KHQR webview session."""
         return cls(*args, **kwargs).with_operation_type("3")
+
+    @classmethod
+    def khqr_string(cls, *args, **kwargs):
+        """Request a QR payload to render on the merchant's page."""
+        return cls(*args, **kwargs).with_operation_type("5")
 
     @classmethod
     def khqr_pos(cls, txid, purchase_amount, purchase_currency, purchase_date,
                  purchase_desc, invoiceid, terminal_id, counter_id,
                  item="1", quantity="1", expiry_time="5"):
-        return cls(txid, purchase_amount, purchase_currency, purchase_date, purchase_desc,
-                   invoiceid, item, quantity, expiry_time).with_operation_type("5").with_terminal(terminal_id, counter_id)
+        if not terminal_id or not counter_id:
+            raise ValidationException("KHQR POS requires terminal_id and counter_id.")
+        return cls.khqr_string(txid, purchase_amount, purchase_currency, purchase_date, purchase_desc,
+                               invoiceid, item, quantity, expiry_time).with_terminal(terminal_id, counter_id)
 
     @classmethod
     def deeplink(cls, txid, purchase_amount, purchase_currency, purchase_date,
@@ -67,7 +75,8 @@ class ToanchetPayTransaction:
             value = getattr(self, name)
             if not isinstance(value, str) or not value.strip():
                 raise ValidationException(f"ToanchetPayTransaction: '{name}' must be a nonempty string.")
-        if self.operation_type == "5" and (not self.terminal_id or not self.counter_id):
+        terminal_configured = self.terminal_id is not None or self.counter_id is not None
+        if self.operation_type == "5" and terminal_configured and (not self.terminal_id or not self.counter_id):
             raise ValidationException("KHQR POS requires terminal_id and counter_id.")
         names = {"purchase_amount": "purchaseAmount", "purchase_currency": "purchaseCurrency",
                  "purchase_date": "purchaseDate", "purchase_desc": "purchaseDesc",

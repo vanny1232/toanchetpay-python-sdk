@@ -22,6 +22,8 @@ class PaymentForm:
                   "transactionID": tx_data.get("txid", tx_data.get("transactionId", "")),
                   "paymentCard": tx_data.get("paymentCard", "0"),
                   "successUrlToReturn": success_url, "errorUrl": error_url}
+        if tx_data.get("operationType") is not None:
+            fields["operationType"] = tx_data["operationType"]
         hidden = "\n".join(f'<input type="hidden" name="{escape(k, quote=True)}" value="{escape(str(v), quote=True)}">'
                            for k, v in fields.items())
         # Locate the adjacent form without interpolating user input into JavaScript.
@@ -43,7 +45,7 @@ class QrCodeGenerator:
 
     def to_png(self, qr_value: str) -> bytes:
         if not qr_value or not qr_value.strip():
-            raise ValidationException("qr_value must not be empty; use operation_type 3 or 5.")
+            raise ValidationException("qr_value must not be empty; use khqr_string or khqr_pos.")
         try:
             import qrcode
             from PIL import Image
