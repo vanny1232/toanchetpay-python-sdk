@@ -1,6 +1,6 @@
 # ToanchetPay Python SDK
 
-Python SDK for ACLEDA ToanchetPay hosted checkout, payment status, and KHQR. Requires Python 3.10 or later. The base SDK has no runtime dependencies.
+Python SDK for ACLEDA ToanchetPay hosted checkout, KHQR, mobile deeplink, and payment status. Requires Python 3.10 or later. The base SDK has no runtime dependencies.
 
 ## Install
 
@@ -33,9 +33,7 @@ Set these environment variables in the process that runs your app. Use the crede
 
 Keep credentials in your backend environment or secret store. TLS verification is enabled by default and requests have a 30-second timeout.
 
-### Start a payment
-
-Add this code to a backend module such as `payments.py`. Pass the order details and decimal amount string from your backend. Use a unique transaction ID for each payment attempt and replace the example return URLs with HTTPS routes in your app.
+Add this setup to a backend module such as `payments.py`. The examples use the same client and configuration.
 
 ```python
 import os
@@ -45,6 +43,7 @@ from toanchetpay import (
     PaymentForm,
     ToanchetPayClient,
     ToanchetPayConfig,
+    ToanchetPayException,
     ToanchetPayTransaction,
 )
 
@@ -57,19 +56,27 @@ config = ToanchetPayConfig(
     base_url=os.getenv("TOANCHETPAY_BASE_URL", "https://epaymentuat.acledabank.com.kh"),
 )
 client = ToanchetPayClient(config)
+```
 
+### Start a payment
 
-def start_checkout(
-    txid: str, invoice_id: str, amount: str, currency: str, purchase_date: date
-) -> tuple[str, str]:
-    transaction = ToanchetPayTransaction.standard(
-        txid=txid,
-        purchase_amount=amount,
-        purchase_currency=currency,
-        purchase_date=purchase_date.strftime("%d-%m-%Y"),
-        purchase_desc="Order payment",
-        invoiceid=invoice_id,
-    )
+Build `order_fields` from the order in your backend and use a unique `txid` for each payment attempt. Run the example for the service you want to use.
+
+```python
+order_fields = {
+    "txid": "PAYMENT-001",
+    "purchase_amount": "10.00",
+    "purchase_currency": "USD",
+    "purchase_date": date.today().strftime("%d-%m-%Y"),
+    "purchase_desc": "Order payment",
+    "invoiceid": "INV-001",
+}
+```
+
+Use this helper for Standard, MPGS, and KHQR Webview. Replace the example return URLs with HTTPS routes in your app. Save the returned token with the payment attempt before sending the HTML as a `text/html` response. The customer's browser submits the form to the bank.
+
+```python
+def open_hosted_checkout(transaction: ToanchetPayTransaction) -> tuple[str, str]:
     session = client.open_session(transaction)
     html = PaymentForm(config).generate(
         session,
@@ -80,7 +87,21 @@ def start_checkout(
     return session.payment_token_id, html
 ```
 
-Call `start_checkout` from your checkout handler. Save the returned payment token with the order's payment attempt before returning the generated HTML as a `text/html` response. The page submits a form to the bank from the customer's browser.
+### Standard checkout
+
+```python
+transaction = ToanchetPayTransaction.standard(**order_fields)
+payment_token_id, html = open_hosted_checkout(transaction)
+```
+
+### MPGS card checkout
+
+Use `mpgs()` to set `paymentCard=1` for the hosted card payment flow.
+
+```python
+transaction = ToanchetPayTransaction.mpgs(**order_fields)
+payment_token_id, html = open_hosted_checkout(transaction)
+```
 
 ### Confirm a payment
 
@@ -100,12 +121,12 @@ All factories take the six transaction fields shown above. The optional argument
 
 | Factory | Additional fields / behavior |
 | --- | --- |
-| `standard(...)` | Hosted payment page |
-| `mpgs(...)` | `paymentCard=1` |
+| `standard(...)` | [Standard checkout](#standard-checkout) |
+| `mpgs(...)` | [MPGS card checkout](#mpgs-card-checkout), `paymentCard=1` |
 | `khqr(...)` | [KHQR Webview](#khqr-webview), `operationType=3` |
 | `khqr_string(...)` | [KHQR String](#khqr-string), `operationType=5` |
-| `khqr_pos(..., terminal_id, counter_id)` | QR payload with terminal and counter, `operationType=5` |
-| `deeplink(..., opr_device, call_back_url)` | Mobile device and callback |
+| `khqr_pos(..., terminal_id, counter_id)` | [KHQR POS](#khqr-pos), `operationType=5` |
+| `deeplink(..., opr_device, call_back_url)` | [Mobile deeplink](#mobile-deeplink) |
 
 POS and deeplink additional arguments precede `item`, `quantity`, and `expiry_time`.
 Use `with_payment_card`, `with_operation_type`, `with_terminal`, and `with_deeplink` for fluent overrides.
@@ -113,31 +134,23 @@ Pass amounts and transaction fields as strings to preserve decimal formatting. A
 
 ## KHQR
 
-Both examples use the `client` and `config` from the [backend setup](#start-a-payment). Save the payment token with the order's payment attempt and use it for [server-side confirmation](#confirm-a-payment).
+Save the payment token with the order's payment attempt and use it for [server-side confirmation](#confirm-a-payment).
 
 ### KHQR String
 
 Use `ToanchetPayTransaction.khqr_string(...)` to display the QR code in your own checkout. The SDK sends `operationType=5` and exposes the bank's `qrValue` as `session.qr_value`.
 
 ```python
-from toanchetpay import ToanchetPayException
-
-
-def start_khqr_string(
-    txid: str, invoice_id: str, amount: str, currency: str, purchase_date: date
-) -> tuple[str, str]:
-    transaction = ToanchetPayTransaction.khqr_string(
-        txid=txid,
-        purchase_amount=amount,
-        purchase_currency=currency,
-        purchase_date=purchase_date.strftime("%d-%m-%Y"),
-        purchase_desc="Order payment",
-        invoiceid=invoice_id,
-    )
+def open_qr_session(transaction: ToanchetPayTransaction) -> tuple[str, str]:
     session = client.open_session(transaction)
     if not session.qr_value:
         raise ToanchetPayException("The bank did not return a QR value.")
     return session.payment_token_id, session.qr_value
+```
+
+```python
+transaction = ToanchetPayTransaction.khqr_string(**order_fields)
+payment_token_id, qr_value = open_qr_session(transaction)
 ```
 
 You can pass the returned `qr_value` directly to your app's QR renderer. To generate the image on your backend, install the optional `qr` extra and use the data URI as the checkout image's `src`.
@@ -148,35 +161,49 @@ from toanchetpay import QrCodeGenerator
 qr_src = QrCodeGenerator(size=300, margin=10).to_base64_data_uri(qr_value)
 ```
 
-Use `QrCodeGenerator.to_png()` to serve PNG bytes. For a POS payment, use `ToanchetPayTransaction.khqr_pos(...)` with the additional `terminal_id` and `counter_id` fields.
+Use `QrCodeGenerator.to_png()` to serve PNG bytes.
 
 ### KHQR Webview
 
-Use `ToanchetPayTransaction.khqr(...)` to display the QR code on ACLEDA's hosted payment page. The SDK sends `operationType=3`. Open the session and generate the payment form with your app's HTTPS return URLs.
+Use `khqr()` to display the QR code on ACLEDA's hosted payment page. The SDK sends `operationType=3`. Return the generated HTML to the customer as in Standard checkout.
 
 ```python
-def start_khqr_webview(
-    txid: str, invoice_id: str, amount: str, currency: str, purchase_date: date
-) -> tuple[str, str]:
-    transaction = ToanchetPayTransaction.khqr(
-        txid=txid,
-        purchase_amount=amount,
-        purchase_currency=currency,
-        purchase_date=purchase_date.strftime("%d-%m-%Y"),
-        purchase_desc="Order payment",
-        invoiceid=invoice_id,
-    )
-    session = client.open_session(transaction)
-    html = PaymentForm(config).generate(
-        session,
-        transaction.to_dict(),
-        success_url="https://your-store.example/payment/success",
-        error_url="https://your-store.example/payment/error",
-    )
-    return session.payment_token_id, html
+transaction = ToanchetPayTransaction.khqr(**order_fields)
+payment_token_id, html = open_hosted_checkout(transaction)
 ```
 
-Return the generated HTML as a `text/html` response. The customer's browser submits the form to the bank, which displays the QR code.
+### KHQR POS
+
+Use `khqr_pos()` with your terminal and counter IDs to request a QR string for the POS display. Use the `open_qr_session` helper from KHQR String.
+
+```python
+transaction = ToanchetPayTransaction.khqr_pos(
+    **order_fields,
+    terminal_id="TERMINAL-001",
+    counter_id="COUNTER-001",
+)
+payment_token_id, qr_value = open_qr_session(transaction)
+```
+
+## Mobile deeplink
+
+Build the transaction with the customer's mobile device type and the callback URL configured for your app. The SDK exposes the bank's `deeplinkUrl` as `session.deeplink_url`.
+
+```python
+transaction = ToanchetPayTransaction.deeplink(
+    **order_fields,
+    opr_device="android",
+    call_back_url="your-store://payment/return",
+)
+session = client.open_session(transaction)
+if not session.deeplink_url:
+    raise ToanchetPayException("The bank did not return a deeplink URL.")
+
+payment_token_id = session.payment_token_id
+deeplink_url = session.deeplink_url
+```
+
+Save the payment token and have the mobile client open `deeplink_url`. When the customer returns, verify the payment on your backend using the saved token.
 
 ## Errors and custom transport
 
